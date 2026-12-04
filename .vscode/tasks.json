@@ -1,0 +1,19 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ABATTI: iniciar sistema",
+      "type": "npm",
+      "script": "dev",
+      "problemMatcher": [],
+      "isBackground": true,
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "ABATTI: gerar produtos de demonstração",
+      "type": "npm",
+      "script": "seed:demo",
+      "problemMatcher": []
+    }
+  ]
+}

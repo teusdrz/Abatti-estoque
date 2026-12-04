@@ -1,0 +1,24 @@
+{
+  "name": "abatti-estoque",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ABATTI - Sistema de controle de estoque e tabela de valores",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c gray,blue \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w web && npm run build -w server",
+    "start": "npm run start -w server",
+    "seed:demo": "npm run seed:demo -w server",
+    "reset-password": "npm run reset-password -w server --",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}
