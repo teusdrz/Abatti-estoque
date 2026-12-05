@@ -1,32 +1,21 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
-import { ChevronLeft, Plus } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
-import { categoriesApi, productsApi } from '@/api/endpoints';
+import { productsApi } from '@/api/endpoints';
 import { qk } from '@/api/query-keys';
 import type { ProductDetail, ProductInput } from '@/api/types';
 import { Button } from '@/components/ui/Button';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { ErrorState, Skeleton } from '@/components/ui/Feedback';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
-import { Modal } from '@/components/ui/Modal';
+import { Field, Input, Textarea } from '@/components/ui/Field';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { formatMoney } from '@/lib/format';
 import { canEdit } from '@/lib/permissions';
-import { useCategories, useProduct, useProductMutation } from './hooks';
+import { useProduct, useProductMutation } from './hooks';
 import { ImageManager, type ManagedImage } from './ImageManager';
 
-const UNITS = [
-  { value: 'un', label: 'Unidade (un)' },
-  { value: 'par', label: 'Par' },
-  { value: 'pç', label: 'Peça (pç)' },
-  { value: 'cx', label: 'Caixa (cx)' },
-  { value: 'kit', label: 'Kit' },
-  { value: 'm', label: 'Metro (m)' },
-  { value: 'kg', label: 'Quilo (kg)' },
-];
 const MAX_IMAGES = 8;
 
 interface FormState {
@@ -34,9 +23,24 @@ interface FormState {
   location: string; priceCents: number | null; costCents: number | null; minStock: string; initialStock: string; priceReason: string;
 }
 
-const empty: FormState = {
-  sku: '', name: '', description: '', categoryId: '', unit: 'un', barcode: '', location: '',
-  priceCents: null, costCents: null, minStock: '0', initialStock: '0', priceReason: '',
+const createEmptyForm = (): FormState => {
+  const skuSuffix = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  return {
+    sku: `AUTO-${skuSuffix}`,
+    name: '',
+    description: '',
+    categoryId: '',
+    unit: 'un',
+    barcode: '',
+    location: '',
+    priceCents: null,
+    costCents: null,
+    minStock: '0',
+    initialStock: '0',
+    priceReason: '',
+  };
 };
 
 const fromProduct = (p: ProductDetail): FormState => ({
@@ -68,11 +72,9 @@ function ProductForm({ product }: { product?: ProductDetail }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isEdit = !!product;
-  const { data: categories } = useCategories();
-  const [form, setForm] = useState<FormState>(product ? fromProduct(product) : empty);
+  const [form, setForm] = useState<FormState>(() => product ? fromProduct(product) : createEmptyForm());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
 
   // Fotos: no cadastro ficam locais ate salvar; na edicao sao enviadas na hora.
   const [localFiles, setLocalFiles] = useState<{ key: string; file: File; url: string }[]>([]);
@@ -92,12 +94,6 @@ function ProductForm({ product }: { product?: ProductDetail }) {
     setForm((f) => ({ ...f, [key]: value }));
     if (errors[key]) setErrors(({ [key]: _, ...rest }) => rest);
   };
-
-  const priceChanged = isEdit && form.priceCents !== product.priceCents;
-  const margin = useMemo(() => {
-    if (!form.priceCents || form.costCents === null) return null;
-    return ((form.priceCents - form.costCents) / form.priceCents) * 100;
-  }, [form.priceCents, form.costCents]);
 
   function validate() {
     const e: Record<string, string> = {};
@@ -210,97 +206,25 @@ function ProductForm({ product }: { product?: ProductDetail }) {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <div className="flex flex-col gap-5">
-          <Panel title="Identificação">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Nome do produto" htmlFor="name" error={errors.name} className="sm:col-span-2">
+          <Panel title="Dados do produto">
+            <div className="flex flex-col gap-4">
+              <Field label="Nome" htmlFor="name" error={errors.name}>
                 <Input id="name" value={form.name} onChange={(e) => set('name', e.target.value)} invalid={!!errors.name} maxLength={160} autoFocus={!isEdit} placeholder="Ex.: Bolsa tote Milano couro caramelo" />
               </Field>
-              <Field label="Código (SKU)" htmlFor="sku" error={errors.sku} hint="Código interno único do produto.">
-                <Input id="sku" value={form.sku} onChange={(e) => set('sku', e.target.value.toUpperCase())} invalid={!!errors.sku} maxLength={60} placeholder="AB-00001" className="uppercase" />
-              </Field>
-              <Field label="Código de barras" htmlFor="barcode" optional error={errors.barcode}>
-                <Input id="barcode" value={form.barcode} onChange={(e) => set('barcode', e.target.value)} inputMode="numeric" maxLength={60} />
-              </Field>
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="category" className="text-[13px] font-medium">Categoria</label>
-                  <button type="button" onClick={() => setNewCategoryOpen(true)} className="inline-flex items-center gap-1 text-[12.5px] text-muted hover:text-ink">
-                    <Plus className="size-3.5" /> Nova categoria
-                  </button>
-                </div>
-                <Select id="category" value={form.categoryId} onChange={(e) => set('categoryId', e.target.value)}>
-                  <option value="">Sem categoria</option>
-                  {categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </Select>
-              </div>
-              <Field label="Unidade de medida" htmlFor="unit">
-                <Select id="unit" value={form.unit} onChange={(e) => set('unit', e.target.value)}>
-                  {UNITS.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
-                  {!UNITS.some((u) => u.value === form.unit) && <option value={form.unit}>{form.unit}</option>}
-                </Select>
-              </Field>
-            </div>
-          </Panel>
-
-          <Panel title="Valores">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Field label="Valor de venda" htmlFor="price" error={errors.priceCents}>
+              <Field label="Valor" htmlFor="price" error={errors.priceCents}>
                 <CurrencyInput id="price" value={form.priceCents} allowEmpty onValueChange={(v) => set('priceCents', v)} invalid={!!errors.priceCents} className="font-semibold" />
               </Field>
-              <Field label="Custo" htmlFor="cost" optional hint="Visível apenas internamente.">
-                <CurrencyInput id="cost" value={form.costCents} allowEmpty onValueChange={(v) => set('costCents', v)} />
-              </Field>
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[13px] font-medium">Margem</span>
-                <div className="flex h-10 items-center rounded-sm bg-canvas px-3 tabular text-muted">
-                  {margin === null ? 'Informe valor e custo' : `${margin.toFixed(1).replace('.', ',')}%`}
-                </div>
-              </div>
-              {priceChanged && (
-                <Field
-                  label="Motivo da alteração de valor"
-                  htmlFor="priceReason"
-                  optional
-                  className="sm:col-span-3"
-                  hint={`De ${formatMoney(product.priceCents)} para ${formatMoney(form.priceCents)}. Fica registrado no histórico.`}
-                >
-                  <Input id="priceReason" value={form.priceReason} maxLength={200} onChange={(e) => set('priceReason', e.target.value)} placeholder="Ex.: nova tabela do fornecedor" />
-                </Field>
-              )}
-            </div>
-          </Panel>
-
-          <Panel title="Estoque">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {!isEdit && (
-                <Field label="Estoque inicial" htmlFor="initialStock" hint="Quantidade disponível hoje.">
-                  <Input id="initialStock" type="number" inputMode="numeric" min={0} value={form.initialStock} onChange={(e) => set('initialStock', e.target.value)} className="tabular" />
-                </Field>
-              )}
-              <Field label="Estoque mínimo" htmlFor="minStock" hint="Abaixo disso, o produto aparece como estoque baixo.">
-                <Input id="minStock" type="number" inputMode="numeric" min={0} value={form.minStock} onChange={(e) => set('minStock', e.target.value)} className="tabular" />
-              </Field>
-              <Field label="Localização" htmlFor="location" optional hint="Prateleira, corredor ou depósito.">
-                <Input id="location" value={form.location} maxLength={80} onChange={(e) => set('location', e.target.value)} placeholder="Ex.: A2-04" />
+              <Field label="Descrição" htmlFor="description" optional>
+                <Textarea
+                  id="description"
+                  value={form.description}
+                  maxLength={5000}
+                  onChange={(e) => set('description', e.target.value)}
+                  placeholder="Material, acabamento, medidas, cuidados e demais detalhes do produto."
+                  className="min-h-36"
+                />
               </Field>
             </div>
-            {isEdit && (
-              <p className="mt-4 text-[12.5px] text-muted">
-                Para alterar a quantidade em estoque, use <strong className="font-medium text-ink">Movimentar</strong> na tela do produto. Assim cada entrada e saída fica registrada.
-              </p>
-            )}
-          </Panel>
-
-          <Panel title="Descrição">
-            <Textarea
-              id="description"
-              aria-label="Descrição"
-              value={form.description}
-              maxLength={5000}
-              onChange={(e) => set('description', e.target.value)}
-              placeholder="Material, acabamento, medidas, cuidados e demais detalhes do produto."
-              className="min-h-36"
-            />
           </Panel>
         </div>
 
@@ -327,12 +251,6 @@ function ProductForm({ product }: { product?: ProductDetail }) {
           </Button>
         </div>
       </div>
-
-      <NewCategoryModal
-        open={newCategoryOpen}
-        onOpenChange={setNewCategoryOpen}
-        onCreated={(cid) => set('categoryId', String(cid))}
-      />
     </form>
   );
 }
@@ -346,62 +264,5 @@ function Panel({ title, aside, children }: { title: string; aside?: ReactNode; c
       </div>
       <div className="p-5">{children}</div>
     </section>
-  );
-}
-
-function NewCategoryModal({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; onCreated: (id: number) => void }) {
-  const queryClient = useQueryClient();
-  const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  async function create(e?: FormEvent) {
-    e?.preventDefault();
-    e?.stopPropagation();
-    setSaving(true);
-    setError(null);
-    try {
-      const c = await categoriesApi.create(name.trim());
-      await queryClient.invalidateQueries({ queryKey: qk.categories });
-      onCreated(c.id);
-      setName('');
-      onOpenChange(false);
-      toast.success('Categoria criada');
-    } catch (err) {
-      setError(err instanceof ApiError ? (err.fields?.name ?? err.message) : 'Não foi possível criar.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Nova categoria"
-      size="sm"
-      footer={
-        <>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={() => create()} loading={saving} disabled={name.trim().length < 2}>Criar categoria</Button>
-        </>
-      }
-    >
-      <Field label="Nome" htmlFor="new-category" error={error ?? undefined}>
-        <Input
-          id="new-category"
-          value={name}
-          maxLength={60}
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              if (name.trim().length >= 2) create();
-            }
-          }}
-          autoFocus
-        />
-      </Field>
-    </Modal>
   );
 }
